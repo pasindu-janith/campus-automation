@@ -1,0 +1,26 @@
+# Connection variables for all switches.
+# Credentials are pulled from environment variables via the lookup
+# plugin below so nothing sensitive is committed to Git. Set before
+# running ansible-playbook:
+#   export ANSIBLE_NET_USER=admin
+#   export ANSIBLE_NET_PASS=cisco
+ansible_connection: ansible.netcommon.network_cli   # SSH transport for network devices (not the raw "ssh" plugin)
+ansible_network_os: cisco.ios.ios                    # tells the cisco.ios collection how to parse prompts/output
+ansible_become: true                                 # privilege escalation is required for config changes
+ansible_become_method: enable                        # IOS "enable" mode, not sudo
+ansible_user: "{{ lookup('env', 'ANSIBLE_NET_USER') }}"           # read from env, never hardcoded
+ansible_password: "{{ lookup('env', 'ANSIBLE_NET_PASS') }}"       # SSH login password
+ansible_become_password: "{{ lookup('env', 'ANSIBLE_NET_PASS') }}"  # enable secret == login password on these devices
+
+# Shared VLAN scheme (Section 3.2 of the project spec)
+# Field names match the cisco.ios.ios_vlans resource-module schema.
+vlans:
+  - { vlan_id: 10, name: VLAN_DEIE }
+  - { vlan_id: 20, name: VLAN_DCEE }
+  - { vlan_id: 30, name: VLAN_DMME }
+  - { vlan_id: 40, name: VLAN_DIS }
+  - { vlan_id: 99, name: MGMT }
+  - { vlan_id: 100, name: NATIVE }
+
+native_vlan: 100
+mgmt_vlan: 99

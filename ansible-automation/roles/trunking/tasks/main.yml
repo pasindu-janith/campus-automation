@@ -1,0 +1,27 @@
+---
+# roles/trunking - configure trunk uplinks (access<->distribution)
+# carrying only this switch's own department VLAN, the mgmt VLAN, and
+# the native VLAN - matching the live baseline (e.g. SW-A-DEIE's trunk
+# is "allowed vlan 10,99,100", not all 6 VLANs in the shared scheme).
+# Trunking every VLAN onto every department's link would leak DCEE/DMME/
+# DIS broadcast traffic onto links that should only ever see DEIE - that
+# defeats the point of having per-department VLANs at all.
+# ios_l2_interfaces is a resource module -> idempotent by design.
+
+- name: Configure each trunk interface
+  cisco.ios.ios_l2_interfaces:
+    config:
+      - name: "{{ item }}"                                       # e.g. GigabitEthernet0/0
+        trunk:
+          # only this switch's department VLAN + mgmt (99) + native (100) -
+          # NOT every VLAN in the shared scheme (see comment above)
+          allowed_vlans: "{{ [department_vlan, mgmt_vlan, native_vlan] | map('string') | join(',') }}"
+          native_vlan: "{{ native_vlan }}"                       # untagged frames land on VLAN 100
+        mode: trunk                                              # force trunk, don't rely on DTP negotiation
+    state: merged                                                # add/update without wiping unrelated config
+  loop: "{{ trunk_interfaces }}"                                 # one or more trunk ports per host_vars/group_vars
+  register: trunk_result                                         # captured for the summary line below
+
+- name: Show trunk change summary
+  debug:
+    msg: "{{ inventory_hostname }}: trunk changes -> {{ trunk_result.results | map(attribute='changed') | list }}"

@@ -1,0 +1,6 @@
+---
+collections:
+  - name: cisco.ios              # ios_vlans / ios_l2_interfaces / ios_config resource modules used by every role
+    version: ">=5.0.0"
+  - name: ansible.netcommon      # provides the network_cli connection plugin used in group_vars/all.yml
+    version: ">=5.0.0"

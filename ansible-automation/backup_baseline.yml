@@ -1,0 +1,19 @@
+---
+# backup_baseline.yml
+# Run this ONCE against a known-good baseline, before applying site.yml,
+# to capture a "clean" config per switch. rollback.yml replays these
+# files to restore a device within the 5-minute SLA required by the spec.
+#
+# Usage:
+#   ansible-playbook backup_baseline.yml
+
+- name: Snapshot current running-config as the rollback baseline
+  hosts: switches                     # every distribution + access switch
+  gather_facts: false                 # not needed for a network_cli config backup
+  tasks:
+    - name: Backup running-config to backups/<hostname>_baseline.cfg
+      cisco.ios.ios_config:
+        backup: true                  # trigger a config backup as a side effect (no config change pushed)
+        backup_options:
+          filename: "{{ inventory_hostname }}_baseline.cfg"   # one file per switch, named by hostname
+          dir_path: "{{ playbook_dir }}/backups"               # relative to this playbook, not the cwd

@@ -1,0 +1,40 @@
+# =====================================================================
+# snmp_config.yaml
+# SNMPv2c settings pushed to every device (routers + switches) so that
+# Zabbix (VM-ZABBIX) can monitor them, per Section 5.1 of the spec.
+# Values below are confirmed live (via "show run | include snmp-server"
+# on all 12 devices), not placeholders.
+#
+# ACL note: the community's ACL binding is DIFFERENT per device role,
+# and both values are confirmed live - this isn't a design choice, it's
+# what's actually deployed:
+#   - Routers (R-CORE-1/2, R-EDGE): a dedicated standard ACL,
+#     router_acl_name. Binding SNMP to an EXTENDED ACL hits a
+#     platform-specific "incompatible type" error on the c7200/dynamips
+#     image - a standard ACL sidesteps the bug entirely.
+#   - Switches (SW-CORE/SW-D/SW-A, all 9): the community reuses the
+#     already-existing extended ACL_MGMT_ACCESS (the same ACL applied
+#     to vty), switch_acl_name - no platform bug on this image, and no
+#     separate ACL_SNMP_RO exists on switches at all. Applying
+#     router_acl_name here instead would create a redundant duplicate
+#     ACL and silently rebind the community away from ACL_MGMT_ACCESS,
+#     which is harmless functionally but not idempotent against live
+#     reality and drifts from what config-files/*.md documents.
+# configure_snmp.py decides which one to use per device by checking
+# devices.yaml's "routers" list.
+# =====================================================================
+
+community: "FoE-Network"          # SNMPv2c read-only community string, confirmed live
+trap_community: "FoE-UoR-TRAP"    # community used for trap messages (Section 4.1 requirement)
+zabbix_server_ip: "10.99.99.7"    # VM-ZABBIX's mgmt IP, confirmed live
+
+router_acl_name: "ACL_SNMP_RO"    # dedicated standard ACL, routers only - confirmed live on R-EDGE/R-CORE-1
+router_permit_source: "10.99.99.7"  # bare host IP - standard ACL defaults to an implicit /32 wildcard
+
+switch_acl_name: "ACL_MGMT_ACCESS"  # shared extended mgmt ACL, switches only - confirmed live on all 9 switches
+# switch_acl_name is not created by this script if missing (see the
+# "not created here" note in configure_snmp.py) - its SSH-permit rules
+# are the vty ACL's business, not SNMP's, and it already exists live.
+
+location: "FoE-UoR-Hapugala"
+contact: "netadmin@foe.ruh.ac.lk"

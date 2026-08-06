@@ -1,0 +1,2 @@
+department_vlan: 10     # VLAN_DEIE - this switch's own department VLAN, and the STP-priority target below
+stp_priority: 4096       # lowest priority = root bridge for VLAN_DEIE (distribution switches are always root)

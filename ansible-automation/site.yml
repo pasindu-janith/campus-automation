@@ -1,0 +1,19 @@
+---
+# site.yml - orchestrates full switch configuration in the correct order:
+#   1. VLANs must exist before they can be trunked or assigned to ports
+#   2. Trunks must exist before access-layer traffic can reach the core
+#   3. Access ports come next
+#   4. STP last, so topology is stable before tuning priorities
+#
+# Usage:
+#   ansible-playbook site.yml                 # apply
+#   ansible-playbook site.yml --check --diff  # idempotency verification
+
+- name: Configure campus switches (VLANs, trunking, access ports, STP)
+  hosts: switches            # the "switches" parent group in inventory/hosts.yml (distribution + access)
+  gather_facts: false        # network modules don't need Ansible's usual Linux/Windows fact gathering
+  roles:
+    - vlans                  # step 1
+    - trunking                # step 2
+    - access_ports            # step 3
+    - stp                     # step 4

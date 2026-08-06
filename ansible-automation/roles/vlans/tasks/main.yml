@@ -1,0 +1,14 @@
+---
+# roles/vlans - create the department + management + native VLANs.
+# cisco.ios.ios_vlans is a resource module: it is naturally idempotent
+# (ansible-playbook --check reports no changes once VLANs already exist).
+
+- name: Ensure required VLANs exist
+  cisco.ios.ios_vlans:
+    config: "{{ vlans }}"     # full 6-VLAN list from group_vars/all.yml (10/20/30/40/99/100)
+    state: merged             # add missing VLANs, leave any others already on the switch alone
+  register: vlan_result       # captured for the summary line below
+
+- name: Show VLAN change summary
+  debug:
+    msg: "{{ inventory_hostname }}: VLAN changes -> {{ vlan_result.changed }}"

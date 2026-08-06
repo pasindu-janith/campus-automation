@@ -1,0 +1,6 @@
+department_vlan: 30     # VLAN_DMME - carried on the uplink trunk to SW-D-DMME
+stp_priority: 32768      # IOS default - access switches are never STP root, only distribution switches are
+
+access_ports:
+  - { interface: GigabitEthernet0/1, vlan: 30 }   # end-host port 1
+  - { interface: GigabitEthernet0/2, vlan: 30 }   # end-host port 2

@@ -1,0 +1,199 @@
+# =====================================================================
+# router_config.yaml
+# Desired-state configuration data for R-CORE-1, R-CORE-2, and R-EDGE.
+# Values below are transcribed from the authoritative as-built docs in
+# config-files/R-CORE-1.md, R-CORE-2.md and R-EDGE.md (which reflect
+# what is actually cabled/addressed in the live GNS3 topology), not
+# placeholders - edit them only if you re-cable the topology.
+#
+# OSPF model: the live devices enable OSPF per-interface
+# ("ip ospf <process> area <area>" under each interface), NOT via
+# "network" statements under "router ospf". ospf_area below drives that
+# per-interface command; the top-level "ospf:" block only carries the
+# process id / router-id used to create the "router ospf <id>" context.
+#
+# NAT model: R-EDGE's live NAT source list is a plain STANDARD numbered
+# ACL (matches source address only - NAT doesn't need a destination
+# match), not a named extended ACL, so nat.acl_number is a number, and
+# permit_networks only needs network+wildcard (no "any" destination).
+#
+# vty_acl model: the live management ACL applied to SSH (vty) on every
+# device - routers included - is the EXTENDED named ACL ACL_MGMT_ACCESS,
+# permitting SSH from all four mgmt subnets (not just VLAN 99) plus an
+# SNMP permit line, ending in an explicit deny-log. It is NOT a small
+# standard ACL scoped to 10.99.99.0/24 only - an earlier version of this
+# file modeled it that way from the policy table's wording alone, without
+# checking live reality first, and running the script under that
+# assumption would have replaced the working 4-subnet ACL with a much
+# narrower one, silently locking out SSH from three of the four mgmt
+# subnets. vty_acl.rules below is the literal ACL body, transcribed
+# from a live device, matching config-files/R-CORE-1.md exactly.
+# =====================================================================
+
+R-CORE-1:                                  # first of the redundant core-router pair
+  interfaces:
+    - name: GigabitEthernet1/0              # internal backbone link (OSPF)
+      description: "Internal backbone link"
+      ip: 10.255.255.26                     # confirmed live via config-files/R-CORE-1.md
+      mask: 255.255.255.252                 # /30 point-to-point link
+      ospf_area: 0                          # pushes "ip ospf 1 area 0" on this interface
+      no_shutdown: true                     # bring the interface up
+    - name: GigabitEthernet2/0              # internal backbone link (OSPF)
+      description: "Internal backbone link"
+      ip: 10.255.255.38
+      mask: 255.255.255.252
+      ospf_area: 0
+      no_shutdown: true
+    - name: GigabitEthernet3/0              # link to R-EDGE
+      description: "Link to R-EDGE"
+      ip: 10.255.255.45
+      mask: 255.255.255.252
+      ospf_area: 0
+      no_shutdown: true
+    - name: GigabitEthernet4/0              # inter-core link to R-CORE-2
+      description: "Inter-Core Link to R-CORE-2"
+      ip: 10.255.255.41
+      mask: 255.255.255.252
+      ospf_area: 0
+      no_shutdown: true
+
+  ospf:
+    process_id: 1                           # "router ospf 1"
+    router_id: 1.1.1.1                      # matches config-files/R-CORE-1.md
+
+  # Management-plane ACL: restrict vty (SSH) access to the mgmt subnets,
+  # implementing the policy-table rule "MGMT VLAN only -> PERMIT SSH".
+  # See the vty_acl model note at the top of this file.
+  vty_acl:
+    name: ACL_MGMT_ACCESS
+    type: extended                            # must match live - NOT a standard ACL
+    rules:                                    # literal ACL body, in live order
+      - "permit tcp 10.99.10.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.20.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.30.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.99.0 0.0.0.255 any eq 22"
+      - "permit udp host 10.99.99.7 any eq snmp"
+      - "deny ip any any log"
+    apply_to_vty: true                        # apply as "access-class ... in" on line vty 0 4
+
+  nat: null                                 # NAT overload lives on R-EDGE only, not the core routers
+  acls: []                                  # no extra ACLs on this device beyond vty_acl
+
+R-CORE-2:                                  # second of the redundant core-router pair
+  interfaces:
+    - name: GigabitEthernet1/0
+      description: "Internal backbone link"
+      ip: 10.255.255.34                     # confirmed live via config-files/R-CORE-2.md
+      mask: 255.255.255.252
+      ospf_area: 0
+      no_shutdown: true
+    - name: GigabitEthernet2/0
+      description: "Internal backbone link"
+      ip: 10.255.255.30
+      mask: 255.255.255.252
+      ospf_area: 0
+      no_shutdown: true
+    - name: GigabitEthernet3/0              # link to R-EDGE
+      description: "Link to R-EDGE"
+      ip: 10.255.255.49
+      mask: 255.255.255.252
+      ospf_area: 0
+      no_shutdown: true
+    - name: GigabitEthernet4/0              # inter-core link to R-CORE-1
+      description: "Inter-Core Link to R-CORE-1"
+      ip: 10.255.255.42
+      mask: 255.255.255.252
+      ospf_area: 0
+      no_shutdown: true
+
+  ospf:
+    process_id: 1
+    router_id: 2.2.2.2                      # matches config-files/R-CORE-2.md
+
+  vty_acl:
+    name: ACL_MGMT_ACCESS
+    type: extended
+    rules:
+      - "permit tcp 10.99.10.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.20.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.30.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.99.0 0.0.0.255 any eq 22"
+      - "permit udp host 10.99.99.7 any eq snmp"
+      - "deny ip any any log"
+    apply_to_vty: true
+
+  nat: null
+  acls: []
+
+R-EDGE:                                    # edge/WAN router - NAT + default route to ISP
+  interfaces:
+    - name: GigabitEthernet1/0              # link to R-CORE-1 (NAT inside)
+      description: "Link to R-CORE-1"
+      ip: 10.255.255.46                     # confirmed live via config-files/R-EDGE.md
+      mask: 255.255.255.252
+      ospf_area: 0                          # this link is also NAT inside - see nat.inside_interfaces below
+      no_shutdown: true
+    - name: GigabitEthernet2/0              # link to R-CORE-2
+      description: "Link to R-CORE-2"
+      ip: 10.255.255.50
+      mask: 255.255.255.252
+      ospf_area: 0                          # this link is also NAT inside - see nat.inside_interfaces below
+      no_shutdown: true
+    - name: GigabitEthernet3/0              # ISP-facing interface - NAT outside, see nat.outside_interface below
+      description: "Link to ISP / Internet"
+      ip: dhcp                              # address is DHCP-assigned by the simulated ISP cloud,
+      mask: null                            # so there is no static ip/mask to push here
+      ospf_area: null                       # not an OSPF interface - it's the NAT outside leg
+      no_shutdown: true
+
+  ospf:
+    process_id: 1
+    router_id: 9.9.9.9                      # matches config-files/R-EDGE.md
+    default_information_originate: true     # redistributes the static default route into OSPF
+                                             # so the rest of the domain can reach the internet
+
+  # Static default route pointing at the simulated internet cloud
+  # (Section 3.3). next_hop is the GNS3 Cloud node's bridged gateway,
+  # confirmed live - NOT an arbitrary documentation-only address.
+  static_default_route:
+    next_hop: 192.168.42.1
+
+  vty_acl:
+    name: ACL_MGMT_ACCESS
+    type: extended
+    rules:
+      - "permit tcp 10.99.10.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.20.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.30.0 0.0.0.255 any eq 22"
+      - "permit tcp 10.99.99.0 0.0.0.255 any eq 22"
+      - "permit udp host 10.99.99.7 any eq snmp"
+      - "deny ip any any log"
+    apply_to_vty: true
+
+  # NAT overload (PAT): only VLAN_DEIE and VLAN_DCEE get internet egress,
+  # per Section 3.3 of the project spec. Implemented with a plain
+  # STANDARD numbered ACL (source-only match), matching what's live -
+  # NAT source-lists only ever match source address, so an extended
+  # named ACL with "... any" destinations would be unnecessary here.
+  nat:
+    acl_number: 1                           # "access-list 1 permit ..." (standard, numbered)
+    inside_interfaces:                      # both core-facing links are NAT inside
+      - GigabitEthernet1/0
+      - GigabitEthernet2/0
+    outside_interface: GigabitEthernet3/0   # ISP-facing link is NAT outside
+    permit_networks:
+      - { network: 10.10.10.0, wildcard: 0.0.0.255 }   # VLAN_DEIE
+      - { network: 10.10.20.0, wildcard: 0.0.0.255 }   # VLAN_DCEE
+    # VLAN_DMME (10.10.30.0/24) and VLAN_DIS (10.10.40.0/24) are
+    # deliberately absent from permit_networks - a standard ACL used as
+    # a NAT source-list has an implicit "deny everything else", so
+    # simply not listing them is sufficient to block their egress; no
+    # explicit deny lines are needed. (A prior narrow exception for
+    # 10.10.40.10 inside VLAN_DIS was removed 2026-08-06 to strictly
+    # match Section 3.3: "only VLAN_DEIE and VLAN_DCEE are permitted
+    # internet egress" - no host in VLAN_DIS should have NAT egress.)
+    deny_networks:
+      - { network: 10.10.30.0, wildcard: 0.0.0.255 }   # VLAN_DMME (no egress) - documentation only
+      - { network: 10.10.40.0, wildcard: 0.0.0.255 }   # VLAN_DIS (no egress) - documentation only
+
+  acls: []

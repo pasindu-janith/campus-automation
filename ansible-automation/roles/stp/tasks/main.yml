@@ -1,0 +1,32 @@
+---
+# roles/stp - set Rapid-PVST+ mode everywhere, and make each distribution
+# switch the STP root for its own department VLAN (low priority = root).
+#
+# NOTE: the manually-configured baseline (config-files/*.md) currently
+# runs classic "spanning-tree mode pvst", not rapid-pvst. Moving to
+# rapid-pvst is a deliberate improvement (sub-second convergence vs.
+# classic PVST's ~30-50s), not a mismatch to "fix" - so the very first
+# run of this role will show one real change per switch (the mode
+# line), and be a true no-op on every run after that.
+#
+# ios_config only pushes a line if it is not already present in the
+# relevant context, so this is idempotent.
+
+- name: Ensure spanning-tree mode is rapid-pvst
+  cisco.ios.ios_config:
+    lines:
+      - spanning-tree mode rapid-pvst
+  register: stp_mode_result
+
+- name: Set STP priority for this switch's department VLAN
+  cisco.ios.ios_config:
+    lines:
+      - "spanning-tree vlan {{ department_vlan }} priority {{ stp_priority }}"
+  when: department_vlan is defined and stp_priority is defined   # skip on hosts with no department/priority set
+  register: stp_priority_result
+
+- name: Show STP change summary
+  debug:
+    msg: >-
+      {{ inventory_hostname }}: STP mode changed -> {{ stp_mode_result.changed }},
+      priority changed -> {{ stp_priority_result.changed | default(false) }}

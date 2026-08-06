@@ -1,0 +1,9 @@
+switch_role: distribution   # informational only - not read by any role, useful in --limit/debug output
+
+# Trunk interface down to this department's access switch. Confirmed
+# against config-files/SW-D-*.md ("Gi0/0 ... Trunk link down to SW-A-*").
+# The uplinks toward SW-CORE-1/SW-CORE-2 are routed L3 links (no
+# switchport), so they are deliberately NOT listed here - trunking is
+# only relevant on the L2 side of a distribution switch.
+trunk_interfaces:
+  - GigabitEthernet0/0

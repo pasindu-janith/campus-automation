@@ -1,0 +1,77 @@
+# =====================================================================
+# devices.yaml
+# Connection inventory for all Netmiko-managed devices (VLAN 99 mgmt).
+# These mgmt_ip values are the REAL VLAN 99 addresses assigned during
+# the manual baseline configuration (see config-files/*.md for the
+# authoritative per-device "as-built" config each address was taken
+# from) - verified live via console/SSH, not placeholders.
+#
+# device_type values use Netmiko's platform keys:
+#   cisco_ios  -> IOS routers and IOS/IOS-L2 switches (all devices here)
+#
+# NOTE: username/password/secret are read from environment variables at
+# runtime (see scripts/common.py) so credentials are never hardcoded or
+# committed to Git. Set them before running:
+#   export NET_USER=admin
+#   export NET_PASS=cisco
+#   export NET_SECRET=cisco
+# =====================================================================
+
+# Routers only - consumed by configure_routers.py.
+# The core layer is a redundant HSRP-style pair (R-CORE-1 / R-CORE-2),
+# mirroring the redundant SW-CORE-1 / SW-CORE-2 design, not the single
+# "R-CORE" the spec's minimum device table suggests - both core routers
+# exist as separate devices in the live GNS3 topology and both need
+# their own inventory entry.
+routers:
+  - hostname: R-CORE-1        # first of the redundant core-router pair
+    mgmt_ip: 10.99.99.2        # Gi1/0.99 OOB mgmt subinterface, confirmed live
+    device_type: cisco_ios     # Netmiko platform key for Cisco IOS
+  - hostname: R-CORE-2        # second of the redundant core-router pair
+    mgmt_ip: 10.99.99.3        # Gi1/0.99 OOB mgmt subinterface, confirmed live
+    device_type: cisco_ios
+  - hostname: R-EDGE          # edge/WAN router - NAT + default route to ISP
+    mgmt_ip: 10.99.99.1        # Fa0/0 OOB mgmt interface, confirmed live
+    device_type: cisco_ios
+
+# Full device list (routers + all switches) used by the SNMP push script,
+# since SNMP must be configured on every managed device (Section 5.1).
+# 3 routers + 9 switches = 12 devices, matching the 12 hosts onboarded
+# to Zabbix.
+all_devices:
+  - hostname: R-EDGE
+    mgmt_ip: 10.99.99.1
+    device_type: cisco_ios
+  - hostname: R-CORE-1
+    mgmt_ip: 10.99.99.2
+    device_type: cisco_ios
+  - hostname: R-CORE-2
+    mgmt_ip: 10.99.99.3
+    device_type: cisco_ios
+  - hostname: SW-CORE-1        # primary core L3 switch (HSRP active, prio 110)
+    mgmt_ip: 10.99.99.11        # Vlan99 SVI, confirmed live
+    device_type: cisco_ios
+  - hostname: SW-CORE-2        # secondary core L3 switch (HSRP standby)
+    mgmt_ip: 10.99.99.12        # Vlan99 SVI, confirmed live
+    device_type: cisco_ios
+  - hostname: SW-D-DCEE         # distribution switch, DCEE dept (VLAN 20)
+    mgmt_ip: 10.99.20.21         # Vlan99 SVI is per-department, not 10.99.99.x
+    device_type: cisco_ios
+  - hostname: SW-D-DEIE         # distribution switch, DEIE dept (VLAN 10)
+    mgmt_ip: 10.99.10.21         # Vlan99 SVI is per-department, not 10.99.99.x
+    device_type: cisco_ios
+  - hostname: SW-D-DMME         # distribution switch, DMME dept (VLAN 30)
+    mgmt_ip: 10.99.30.21         # Vlan99 SVI is per-department, not 10.99.99.x
+    device_type: cisco_ios
+  - hostname: SW-A-DCEE         # access switch, DCEE dept
+    mgmt_ip: 10.99.20.31         # Vlan99 SVI, same octet-20 mgmt segment as SW-D-DCEE
+    device_type: cisco_ios
+  - hostname: SW-A-DEIE         # access switch, DEIE dept
+    mgmt_ip: 10.99.10.31         # Vlan99 SVI, same octet-10 mgmt segment as SW-D-DEIE
+    device_type: cisco_ios
+  - hostname: SW-A-DMME         # access switch, DMME dept
+    mgmt_ip: 10.99.30.31         # Vlan99 SVI, same octet-30 mgmt segment as SW-D-DMME
+    device_type: cisco_ios
+  - hostname: SW-A-DIS          # access switch, DIS / server-farm segment
+    mgmt_ip: 10.99.99.34         # Vlan99 SVI - DIS access switch sits on the 10.99.99.x mgmt segment
+    device_type: cisco_ios

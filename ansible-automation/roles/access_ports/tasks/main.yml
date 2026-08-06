@@ -1,0 +1,38 @@
+---
+# roles/access_ports - assign untagged access ports to the correct
+# department VLAN. Only runs on switches that define access_ports
+# (distribution switches have none, since end-hosts hang off access
+# switches only).
+
+- name: Configure access ports
+  cisco.ios.ios_l2_interfaces:
+    config:
+      - name: "{{ item.interface }}"   # e.g. GigabitEthernet0/1
+        access:
+          vlan: "{{ item.vlan }}"      # department VLAN this port belongs to
+        mode: access                   # force access mode, don't rely on DTP negotiation
+    state: merged
+  loop: "{{ access_ports | default([]) }}"   # default [] so distribution switches (no access_ports) just skip
+  when: access_ports is defined              # guard against looping over an undefined variable
+  register: access_result
+
+- name: Enable PortFast + BPDU Guard on access ports (edge-port hardening)
+  cisco.ios.ios_config:
+    lines:
+      # "spanning-tree portfast edge" - must match the running-config's own
+      # rendering exactly (IOS normalizes bare "spanning-tree portfast" to
+      # "... edge" on save), otherwise ios_config's idempotency check never
+      # finds a match and reports "changed" on every single run.
+      - spanning-tree portfast edge     # skip STP listening/learning delay - these are end-host ports
+      - spanning-tree bpduguard enable  # err-disable the port if it ever receives a BPDU (rogue switch/loop)
+    parents: "interface {{ item.interface }}"
+  loop: "{{ access_ports | default([]) }}"
+  when: access_ports is defined
+  register: portfast_result
+
+- name: Show access-port change summary
+  debug:
+    msg: >-
+      {{ inventory_hostname }}: access-port changes ->
+      {{ (access_result.results | default([]) | map(attribute='changed') | list) }}
+  when: access_ports is defined

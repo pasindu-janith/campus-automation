@@ -1,0 +1,8 @@
+switch_role: access   # informational only - not read by any role, useful in --limit/debug output
+
+# Uplink to the distribution switch - carries this switch's department
+# VLAN + mgmt + native (see roles/trunking, which scopes allowed_vlans
+# to just those three rather than the full 6-VLAN scheme).
+# Confirmed against config-files/SW-A-*.md ("Gi0/0 ... Trunk Uplink to SW-D-*").
+trunk_interfaces:
+  - GigabitEthernet0/0

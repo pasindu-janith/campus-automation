@@ -1,0 +1,6 @@
+department_vlan: 20     # VLAN_DCEE - carried on the uplink trunk to SW-D-DCEE
+stp_priority: 32768      # IOS default - access switches are never STP root, only distribution switches are
+
+access_ports:
+  - { interface: GigabitEthernet0/1, vlan: 20 }   # end-host port 1
+  - { interface: GigabitEthernet0/2, vlan: 20 }   # end-host port 2
