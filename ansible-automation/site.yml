@@ -17,3 +17,10 @@
     - trunking                # step 2
     - access_ports            # step 3
     - stp                     # step 4
+  post_tasks:
+    - name: Save running-config to startup-config
+      # resource modules (ios_vlans/ios_l2_interfaces/etc.) never persist
+      # to startup-config on their own - without this, config survives
+      # until the node is next power-cycled/reloaded and is then lost
+      cisco.ios.ios_config:
+        save_when: always

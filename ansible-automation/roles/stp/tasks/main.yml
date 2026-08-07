@@ -22,7 +22,13 @@
   cisco.ios.ios_config:
     lines:
       - "spanning-tree vlan {{ department_vlan }} priority {{ stp_priority }}"
-  when: department_vlan is defined and stp_priority is defined   # skip on hosts with no department/priority set
+  # skip when undefined, and skip when stp_priority is IOS's own default
+  # (32768, access switches) - IOS never echoes a default-value priority
+  # line back in "show running-config", so ios_config can never find it
+  # "already present" and would re-push this no-op command every run
+  when: >-
+    department_vlan is defined and stp_priority is defined
+    and stp_priority != 32768
   register: stp_priority_result
 
 - name: Show STP change summary
