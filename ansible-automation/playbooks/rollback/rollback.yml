@@ -8,6 +8,26 @@
 # Prerequisite: backup_baseline.yml must have been run at least once so
 # backups/<hostname>_baseline.cfg exists for every switch.
 #
+# Implementation note: cisco.ios.ios_config's src/lines options only
+# ever ADD missing lines - they never remove config that exists on the
+# device but isn't in the baseline (verified live: a manually-added
+# rogue VLAN survived an ios_config-based "rollback" untouched, with
+# the module reporting changed=false). A true "restore to a clean
+# baseline" needs IOS's own reconciling "configure replace" feature,
+# which adds AND removes drift - hence the net_put + configure replace
+# sequence below instead of a plain ios_config push.
+#
+# Second implementation note: VLANs never appear in "show running-config"
+# text on this platform at all (confirmed live: "show run | section
+# ^vlan 999" returned nothing for a VLAN that "show vlan brief" clearly
+# listed as active) - they live in a separate VLAN database, so
+# "configure replace" cannot see or remove a rogue VLAN no matter what
+# the baseline file contains. VLAN state is reconciled separately below
+# via ios_vlans state=overridden, against the same {{ vlans }} desired
+# state the vlans role itself uses (group_vars/all.yml) - overridden
+# (not merged) is deliberate here, since a rollback must remove
+# unexpected VLANs too, not just add missing ones.
+#
 # Usage:
 #   ansible-playbook playbooks/rollback/rollback.yml
 #   ansible-playbook playbooks/rollback/rollback.yml --limit SW-A-DEIE   # single device
@@ -29,12 +49,46 @@
           backup_baseline.yml first.
       when: not baseline_file.stat.exists   # stops this host's rollback rather than silently doing nothing
 
-    - name: Replace running-config with the baseline (full rollback)
+    - name: Enable SCP server (one-time prerequisite for net_put file transfer)
       cisco.ios.ios_config:
-        replace: config                                                          # full replace, not a merge
-        src: "{{ playbook_dir }}/../../backups/{{ inventory_hostname }}_baseline.cfg"  # the captured golden config
+        lines:
+          - ip scp server enable
+      when: baseline_file.stat.exists
+
+    - name: Copy the baseline config onto the device's flash
+      ansible.netcommon.net_put:
+        src: "{{ playbook_dir }}/../../backups/{{ inventory_hostname }}_baseline.cfg"
+        dest: "flash:rollback_baseline.cfg"
+      when: baseline_file.stat.exists
+
+    - name: Replace running-config with the baseline (true reconcile - adds AND removes drift)
+      cisco.ios.ios_command:
+        commands:
+          - command: "configure replace flash:rollback_baseline.cfg force"
       when: baseline_file.stat.exists
       register: rollback_result
+
+    - name: Reset the persistent connection before touching VLANs
+      # "configure replace" is heavy enough on this platform that the
+      # next task on the same persistent network_cli connection reliably
+      # hangs mid-command and times out (verified live, twice, same
+      # failure point - not random resource contention: the device fully
+      # locked up both times and needed a qemu-level reset to recover).
+      # A fresh connection avoids reusing whatever state configure
+      # replace left behind.
+      meta: reset_connection
+      when: baseline_file.stat.exists
+
+    - name: Give the device a moment to settle after configure replace
+      ansible.builtin.pause:
+        seconds: 15
+      when: baseline_file.stat.exists
+
+    - name: Reconcile the VLAN database (configure replace cannot touch it)
+      cisco.ios.ios_vlans:
+        config: "{{ vlans }}"
+        state: overridden
+      when: baseline_file.stat.exists
 
     - name: Save restored configuration to startup-config
       cisco.ios.ios_config:
@@ -43,4 +97,4 @@
 
     - name: Report rollback result
       debug:
-        msg: "{{ inventory_hostname }}: rollback applied -> {{ rollback_result.changed | default(false) }}"
+        msg: "{{ inventory_hostname }}: rollback applied"

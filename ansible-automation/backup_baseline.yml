@@ -17,3 +17,31 @@
         backup_options:
           filename: "{{ inventory_hostname }}_baseline.cfg"   # one file per switch, named by hostname
           dir_path: "{{ playbook_dir }}/backups"               # relative to this playbook, not the cwd
+
+    - name: Strip "show running-config" CLI framing from the captured baseline
+      # ios_config's backup:true just dumps raw "show running-config" text,
+      # which starts with "Building configuration...\n\nCurrent
+      # configuration : N bytes\n" - CLI framing, not actual config.
+      # "configure replace" tries to parse every line as a command, so
+      # this preamble makes every replace pass fail immediately (verified
+      # live: "Rollback aborted after 5 passes" with this text still in
+      # the file).
+      delegate_to: localhost
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/backups/{{ inventory_hostname }}_baseline.cfg"
+        regexp: '(?ms)\ABuilding configuration\.\.\.\n\nCurrent configuration : \d+ bytes\n'
+        replace: ''
+
+    - name: Strip default vendor banners from the captured baseline
+      # rollback.yml replays this file via "configure replace", which
+      # cannot reliably reapply the IOSv default banner exec/incoming/login
+      # blocks (their embedded license text confuses configure replace's
+      # own parser - verified live: a replace with banners intact aborted
+      # after 5 passes and silently rolled back to the pre-replace state).
+      # The banners are static vendor defaults, not part of our managed
+      # config, so dropping them from the baseline is safe.
+      delegate_to: localhost
+      ansible.builtin.replace:
+        path: "{{ playbook_dir }}/backups/{{ inventory_hostname }}_baseline.cfg"
+        regexp: '(?ms)^banner \S+ \^C\n(?:.*\n)*?\^C\n'
+        replace: ''
