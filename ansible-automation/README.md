@@ -42,24 +42,37 @@ ansible-automation/
 ## Running
 
 ```bash
-# 1. Verify connectivity
+cd ansible-automation
+
+# One-time setup
+ansible-galaxy collection install -r requirements.yml
+
+# Credentials (every session)
+export ANSIBLE_NET_USER=admin
+export ANSIBLE_NET_PASS=cisco
+
+# Verify connectivity
 ansible all -m ping
 
-# 2. Capture a golden baseline BEFORE the first configuration change
+# Capture golden baseline BEFORE first change (do this once, before site.yml)
 ansible-playbook backup_baseline.yml
 
-# 3. Apply the full configuration
+# Apply configuration
 ansible-playbook site.yml
 
-# 4. Prove idempotency - this must report changed=0 for every host
+# Idempotency proof — must show changed=0 across every host
 ansible-playbook site.yml --check --diff
 ```
 
 ## Rollback (must complete within 5 minutes)
 
 ```bash
+cd ansible-automation
+
+# Restore all switches
 ansible-playbook playbooks/rollback/rollback.yml
-# or restore a single device:
+
+# Restore a single device
 ansible-playbook playbooks/rollback/rollback.yml --limit SW-A-DEIE
 ```
 
