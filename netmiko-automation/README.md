@@ -42,8 +42,29 @@ netmiko-automation/
 ## Running
 
 ```bash
+cd netmiko-automation
+
+# One-time setup
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+
+# Credentials (every session)
+export NET_USER=admin
+export NET_PASS=cisco
+export NET_SECRET=cisco
+
+# Run
+python3 scripts/configure_routers.py     # interfaces, OSPF, NAT, mgmt ACL
+python3 scripts/configure_snmp.py        # SNMPv2c on routers + switches
+
+# Idempotency proof — run again, should log "already at desired state" for everything
 python3 scripts/configure_routers.py
 python3 scripts/configure_snmp.py
+
+# Check the log
+ls -la logs/
+cat logs/configure_routers_*.log
 ```
 
 Each run writes a timestamped log to `logs/`, e.g.
