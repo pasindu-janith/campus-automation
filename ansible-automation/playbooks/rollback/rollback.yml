@@ -8,58 +8,91 @@
 # Prerequisite: backup_baseline.yml must have been run at least once so
 # backups/<hostname>_baseline.cfg exists for every switch.
 #
-# Implementation note: cisco.ios.ios_config's src/lines options only
-# ever ADD missing lines - they never remove config that exists on the
-# device but isn't in the baseline (verified live: a manually-added
-# rogue VLAN survived an ios_config-based "rollback" untouched, with
-# the module reporting changed=false). A true "restore to a clean
-# baseline" needs IOS's own reconciling "configure replace" feature,
-# which adds AND removes drift - hence the net_put + configure replace
-# sequence below instead of a plain ios_config push.
+# --- Design notes (kept from earlier troubleshooting) -----------------
 #
-# Second implementation note: VLANs never appear in "show running-config"
-# text on this platform at all (confirmed live: "show run | section
-# ^vlan 999" returned nothing for a VLAN that "show vlan brief" clearly
-# listed as active) - they live in a separate VLAN database, so
-# "configure replace" cannot see or remove a rogue VLAN no matter what
-# the baseline file contains. VLAN state is reconciled separately below
-# via ios_vlans state=overridden, against the same {{ vlans }} desired
-# state the vlans role itself uses (group_vars/all.yml) - overridden
-# (not merged) is deliberate here, since a rollback must remove
-# unexpected VLANs too, not just add missing ones.
+# 1. cisco.ios.ios_config's src/lines options only ever ADD missing
+#    lines - they never remove config that exists on the device but
+#    isn't in the baseline (verified live: a manually-added rogue VLAN
+#    survived an ios_config-based "rollback" untouched, changed=false).
+#    A true "restore to a clean baseline" needs IOS's own reconciling
+#    "configure replace" feature, which adds AND removes drift - hence
+#    the net_put + configure replace sequence below.
+#
+# 2. VLANs live in a separate VLAN database (vlan.dat), not in
+#    running-config text (confirmed live: "show run | section ^vlan"
+#    returns nothing for VLANs "show vlan brief" clearly lists as
+#    active). "configure replace" cannot see or fix VLAN drift at all.
+#    Global "shutdown vlan <id>" / "no shutdown vlan <id>" IS a normal
+#    running-config command though, distinct from VLAN existence itself.
+#
+# 3. Confirmed live: after "configure replace", VLANs referenced by
+#    interface configs (10, 20, 30, 40, 99 - the mgmt VLAN) were left
+#    administratively SHUT. Because shutting a VLAN blocks traffic for
+#    that VLAN switch-wide (including its own SVI), this is what made
+#    the device fully unreachable, even at the ICMP layer, after earlier
+#    rollback attempts - not a device crash. Manually running
+#    "no shutdown vlan <id>" at the console fixed it instantly.
+#
+# 4. The full cisco.ios.ios_vlans (state: overridden) reconcile - needed
+#    to ADD a brand-new VLAN (100, never created before) and REMOVE any
+#    rogue VLAN - is a much heavier vlan.dat operation than toggling
+#    shutdown state, and has hung/timed out creating VLAN 100 on this
+#    platform (IOSvL2 under GNS3/dynamips) multiple times, even with a
+#    120s timeout. To avoid that heavy step ever taking connectivity
+#    down with it, a cheap "no shutdown" pass runs FIRST and
+#    unconditionally, and the heavy reconcile is wrapped in a
+#    block/rescue with retries so a timeout there is a warning, not a
+#    failed host with a broken device.
 #
 # Usage:
 #   ansible-playbook playbooks/rollback/rollback.yml
 #   ansible-playbook playbooks/rollback/rollback.yml --limit SW-A-DEIE   # single device
+#
+# Split execution (recommended on access switches under GNS3/dynamips):
+#   ansible-playbook playbooks/rollback/rollback.yml --limit SW-A-DEIE --tags replace_only
+#   # ---- manually verify the device is back and responsive here ----
+#   ansible-playbook playbooks/rollback/rollback.yml --limit SW-A-DEIE --tags vlan_reconcile
 
 - name: Roll back switches to their clean baseline configuration
   hosts: switches
   gather_facts: false
   tasks:
+
+    # ------------------------------------------------------------------
+    # Pre-flight: confirm we actually have something to roll back to
+    # ------------------------------------------------------------------
     - name: Verify a baseline file exists for this host
       stat:
-        path: "{{ playbook_dir }}/../../backups/{{ inventory_hostname }}_baseline.cfg"   # path relative to this playbook's location
+        path: "{{ playbook_dir }}/../../backups/{{ inventory_hostname }}_baseline.cfg"
       register: baseline_file
-      delegate_to: localhost   # the backup file lives on the Ansible control node, not the switch
+      delegate_to: localhost   # the backup file lives on the control node, not the switch
+      tags: [replace_only, vlan_reconcile]
 
     - name: Fail fast if no baseline was captured for this host
       fail:
         msg: >-
           No baseline found for {{ inventory_hostname }}. Run
           backup_baseline.yml first.
-      when: not baseline_file.stat.exists   # stops this host's rollback rather than silently doing nothing
+      when: not baseline_file.stat.exists
+      tags: [replace_only, vlan_reconcile]
 
+    # ------------------------------------------------------------------
+    # Stage 1 (tag: replace_only) - reconcile everything configure
+    # replace CAN see: interfaces, ACLs, STP mode, SNMP, etc.
+    # ------------------------------------------------------------------
     - name: Enable SCP server (one-time prerequisite for net_put file transfer)
       cisco.ios.ios_config:
         lines:
           - ip scp server enable
       when: baseline_file.stat.exists
+      tags: [replace_only]
 
     - name: Copy the baseline config onto the device's flash
       ansible.netcommon.net_put:
         src: "{{ playbook_dir }}/../../backups/{{ inventory_hostname }}_baseline.cfg"
         dest: "flash:rollback_baseline.cfg"
       when: baseline_file.stat.exists
+      tags: [replace_only]
 
     - name: Replace running-config with the baseline (true reconcile - adds AND removes drift)
       cisco.ios.ios_command:
@@ -67,34 +100,117 @@
           - command: "configure replace flash:rollback_baseline.cfg force"
       when: baseline_file.stat.exists
       register: rollback_result
+      tags: [replace_only]
 
+    # ------------------------------------------------------------------
+    # Stage 2 (tag: vlan_reconcile) - everything configure replace
+    # CANNOT see: the VLAN database.
+    # ------------------------------------------------------------------
     - name: Reset the persistent connection before touching VLANs
-      # "configure replace" is heavy enough on this platform that the
-      # next task on the same persistent network_cli connection reliably
-      # hangs mid-command and times out (verified live, twice, same
-      # failure point - not random resource contention: the device fully
-      # locked up both times and needed a qemu-level reset to recover).
-      # A fresh connection avoids reusing whatever state configure
-      # replace left behind.
+      # configure replace leaves the CLI session in a state where the
+      # next command on the same connection reliably hangs - a fresh
+      # connection avoids reusing whatever state it left behind.
       meta: reset_connection
       when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
 
-    - name: Give the device a moment to settle after configure replace
+    - name: Allow the device to finish writing config and release any vlan.dat lock
       ansible.builtin.pause:
-        seconds: 15
+        seconds: 45
       when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
 
-    - name: Reconcile the VLAN database (configure replace cannot touch it)
-      cisco.ios.ios_vlans:
-        config: "{{ vlans }}"
-        state: overridden
+    - name: Ensure SSH is fully restored before continuing
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host | default(inventory_hostname) }}"
+        port: 22
+        timeout: 90
+        delay: 5
+      delegate_to: localhost
       when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
+
+    - name: Confirm the device answers a live command post-replace
+      cisco.ios.ios_command:
+        commands:
+          - show clock
+      register: post_replace_check
+      retries: 3
+      delay: 15
+      until: post_replace_check is succeeded
+      when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
+
+    - name: Force-enable every managed VLAN immediately
+      # Cheap, fast, and proven live at the console: configure replace
+      # leaves referenced VLANs (including 99, the mgmt VLAN) shut down,
+      # which blocks their own SVIs. This alone restores reachability
+      # even if the heavier reconcile below fails.
+      cisco.ios.ios_config:
+        lines: "{{ vlans | map(attribute='vlan_id') | map('string') | map('regex_replace', '^(.*)$', 'no shutdown vlan \\1') | list }}"
+      when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
+
+    - name: Give Spanning Tree a moment to converge after VLANs come back up
+      ansible.builtin.pause:
+        seconds: 30
+      when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
+
+    - name: Create/name each desired VLAN one at a time (lightweight - avoids the bulk ios_vlans write that hangs on this platform)
+      # cisco.ios.ios_vlans (state: overridden) gathers full VLAN facts
+      # then pushes one large diff in a single operation - confirmed
+      # live to hang/PipeTimeout on this platform. A loop of small,
+      # individual "vlan <id> / name <name>" commands achieves the same
+      # end state but mirrors the "no shutdown vlan <id>" pass above,
+      # which has run instantly every time it's been tried.
+      block:
+        - name: Push vlan/name for each desired VLAN individually
+          cisco.ios.ios_config:
+            parents: "vlan {{ item.vlan_id }}"
+            lines:
+              - "name {{ item.name }}"
+          loop: "{{ vlans }}"
+          loop_control:
+            pause: 3   # small gap between vlan.dat writes
+          register: vlan_create_result
+          retries: 2
+          delay: 15
+          until: vlan_create_result is succeeded
+      rescue:
+        - name: Warn that VLAN creation/naming failed on at least one VLAN, but connectivity is already safe
+          debug:
+            msg: >-
+              WARNING: {{ inventory_hostname }}: one or more VLANs
+              failed to create/rename. Management connectivity should
+              still be fine since VLANs were already force-enabled
+              above. Retry just this step later:
+              ansible-playbook playbooks/rollback/rollback.yml
+              --limit {{ inventory_hostname }} --tags vlan_reconcile
+      when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
+
+    - name: Report VLANs present on the device that aren't in desired state (manual cleanup - ios_vlans overridden's removal behavior isn't replicated here)
+      cisco.ios.ios_command:
+        commands:
+          - show vlan brief
+      register: current_vlans
+      when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
+
+    - name: Show current VLAN state for manual review
+      debug:
+        msg: "{{ current_vlans.stdout[0] }}"
+      when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
 
     - name: Save restored configuration to startup-config
       cisco.ios.ios_config:
-        save_when: always   # always "write memory" after a rollback, so it survives a reload
+        save_when: always
       when: baseline_file.stat.exists
+      tags: [vlan_reconcile]
 
     - name: Report rollback result
       debug:
         msg: "{{ inventory_hostname }}: rollback applied"
+      tags: [replace_only, vlan_reconcile]

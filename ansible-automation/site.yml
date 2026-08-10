@@ -23,4 +23,4 @@
       # to startup-config on their own - without this, config survives
       # until the node is next power-cycled/reloaded and is then lost
       cisco.ios.ios_config:
-        save_when: always
+        save_when: changed
